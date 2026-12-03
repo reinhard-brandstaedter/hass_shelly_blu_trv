@@ -697,8 +697,7 @@ class ShellyBluTrvCoordinator(ActiveBluetoothDataUpdateCoordinator):
         prevents bleak-retry-connector from internally falling back to the wrong
         proxy (e.g. tempsensor-wz) when the raw establish_connection path was used.
 
-        _probe_in_progress suppresses advertisement-triggered polls while the
-        probe holds _device_lock, so there is no deadlock or race condition.
+        _probe_in_progress suppresses advertisement-triggered polls during startup.
 
         Does NOT set _auth_failed_at on failure so a concurrent poll can still
         succeed (e.g. TRV bonds during the poll window instead of the probe).
@@ -711,15 +710,10 @@ class ShellyBluTrvCoordinator(ActiveBluetoothDataUpdateCoordinator):
         self._probe_in_progress = True
         _LOGGER.debug("Startup probe: attempting connection to %s", self.device_name)
         try:
-            # Acquire the per-proxy semaphore so simultaneous startup probes from
-            # multiple TRVs on the same proxy don't overwhelm the ESP32 BLE stack.
-            # _probe_in_progress suppresses advertisement-triggered polls while we
-            # hold _device_lock, so there is no deadlock risk.
-            proxy_source = self._resolve_proxy_source()
-            semaphore = _get_proxy_semaphore(proxy_source)
+            # All BLE operations acquire the device lock before the shared proxy slot.
             try:
-                async with semaphore:
-                    async with self._device_lock:
+                async with self._device_lock:
+                    async with _get_proxy_semaphore(self._resolve_proxy_source()):
                         # _refresh_ble_device() sets the source hint and updates
                         # the BLE device reference to the preferred proxy.  It
                         # raises ConnectionError if no valid device is available,
